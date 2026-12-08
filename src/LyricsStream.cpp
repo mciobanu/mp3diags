@@ -100,7 +100,7 @@ LyricsStream::LyricsStream(int nIndex, NoteColl& notes, std::istream& in, const 
         MP3_CHECK (pLast == &vcBfr[8], pos, invalidLyr, CB_EXCP(NotLyricsStream));
         MP3_CHECK (nSize >= 0 && nSize < 15000000, pos, invalidLyr, CB_EXCP(NotLyricsStream));
         vcBfr.resize(nSize);
-        nRead = read(in, &vcBfr[0], nSize);
+        nRead = nSize ? read(in, &vcBfr[0], nSize) : 0;
         MP3_CHECK (nSize == nRead, pos, lyrTooShort, CB_EXCP(NotLyricsStream));
         vcBfr.push_back(0);
 

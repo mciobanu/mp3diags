@@ -1153,7 +1153,10 @@ int main(int argc, char *argv[])
     if (options.count(s_inputFileOpt.m_szLongOpt) > 0)
     {
         Q_INIT_RESOURCE(Mp3Diags); // base name of the ".qrc" file
-        QCoreApplication app (argc, argv); // !!! without this Qt file functions don't work correctly, e.g. QFileInfo has problems with file names that contain accents
+        // offscreen platform allows to start QGuiApplication inside non-GUI environment
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        // CLI mode uses QImage which requires to use QGuiApplication
+        QGuiApplication app (argc, argv); // !!! without this Qt file functions don't work correctly, e.g. QFileInfo has problems with file names that contain accents
         //TranslatorHandler::getGlobalTranslator();
         return cmdlineMain(options);
     }

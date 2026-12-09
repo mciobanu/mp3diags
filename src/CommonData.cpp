@@ -707,6 +707,7 @@ CommonData::CommonData(
     m_vpAllTransf.push_back(new SmallerImageRemover(this));
     m_vpAllTransf.push_back(new Id3V1ToId3V2Copier(this));
     m_vpAllTransf.push_back(new Id3V1Remover());
+    m_vpAllTransf.push_back(new Id3V230Remover());
 
     m_vpAllTransf.push_back(new ApeRemover());
     m_vpAllTransf.push_back(new NonAudioRemover());

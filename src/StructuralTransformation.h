@@ -236,6 +236,17 @@ public:
 };
 
 
+class Id3V230Remover : public GenericRemover
+{
+    /*override*/ bool matches(DataStream* p) const;
+public:
+    /*override*/ const char* getActionName() const { return getClassName(); }
+    /*override*/ const char* getDescription() const { return QT_TRANSLATE_NOOP("Transformation", "Removes all ID3V2.3.0 streams."); }
+
+    static const char* getClassName() { return QT_TRANSLATE_NOOP("Transformation", "Remove all ID3V2.3.0 streams"); }
+};
+
+
 class ApeRemover : public GenericRemover
 {
     /*override*/ bool matches(DataStream* p) const;

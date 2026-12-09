@@ -541,6 +541,13 @@ void XingLameCbrRemover::setupDiscarded(const Mp3Handler& h)
 }
 
 
+/*override*/ bool Id3V230Remover::matches(DataStream* pDataStream) const
+{
+    Id3V230Stream* p (dynamic_cast<Id3V230Stream*>(pDataStream));
+    return 0 != p;
+}
+
+
 /*override*/ bool ApeRemover::matches(DataStream* pDataStream) const
 {
     ApeStream* p (dynamic_cast<ApeStream*>(pDataStream));

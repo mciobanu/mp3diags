@@ -340,17 +340,13 @@ http://id3.org/id3v2.4.0-structure
 }
 
 
-// may return multiple null characters; it's the job of getUtf8String() to deal with them;
-// chars after the first null are considered comments (or after the second null, for TXXX), so t
-// The nulls are replaced with commas, except for those at the end of the string (which are removed) and the first null
-// in TXXX, to try to accommodate the idea that text fields might have multiple values in 2.4.0, but a single value in 2.3.0
+// Decode before applying display formatting, so writing preserves the NUL-separated values.
 //
 // https://web.archive.org/web/20180402231546/http://id3.org/id3v2.4.0-frames - "All text information frames supports
 // multiple strings, stored as a null separated list"
 //
-// Additionally, TCON frames (used for genre) are further processed to replace numerical genres from ID3V1 with textual
-// ones, and to remove duplicates
-string Id3V240Frame::getUtf8StringImpl() const
+// For display, TCON also maps numerical genres to names and removes duplicates.
+string Id3V240Frame::getUtf8StringImpl(bool bPreserveLists) const
 {
     if ('T' != m_szName[0])
     {
@@ -396,16 +392,23 @@ string Id3V240Frame::getUtf8StringImpl() const
     {
         s = string(pData + 1, m_nMemDataSize - 1);
     }
+    else if (2 == pData[0])
+    {
+        // UTF16BE without BOM; keep embedded NULs just as in the other encodings.
+        const string withBom (string("\xfe\xff", 2) + string(pData + 1, m_nMemDataSize - 1));
+        s = utf8FromBomUtf16(withBom.data(), cSize(withBom));
+    }
     else
     {
-        if (2 == pData[0])
-        {
-            CB_TRACE_AND_THROW (UnsupportedId3V2Frame); //ttt2 add support for UTF-16BE (2 = "UTF-16BE [UTF-16] encoded Unicode [UNICODE] without BOM");
-        }
-
         CB_TRACE_AND_THROW (NotId3V2Frame);
     }
 
+    return bPreserveLists ? s : formatTextForDisplay(s);
+}
+
+
+string Id3V240Frame::formatTextForDisplay(string s) const
+{
     { // deal with nulls
         int k (0);
         if (isTxxx())
@@ -454,7 +457,7 @@ string Id3V240Frame::getUtf8StringImpl() const
     //      - Genres are displayed as separated by ", "
     //      - Genre names must start with a letter
     //      - Comma is a separator, so it cannot be included in a genre's name
-    //      - If saving to 2.4.0 ever gets implemented, we replace commas with nulls, as per specs
+    //      - This conversion is for display only; literal commas and NUL separators are preserved when writing.
     //      - These should be done consistently for both 2.3.0 and 2.4.0. Note that 2.3.0 doesn't seem to allow more
     //          than 1 textual genre, and, when using numerical genres, regular text should be considered a refinement
     //          of the numerical genre, not a genre on its own, so a comma should not be inserted in front of them

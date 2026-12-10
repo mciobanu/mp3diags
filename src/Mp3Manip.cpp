@@ -1026,10 +1026,17 @@ void Mp3Handler::reloadId3V2Hlp()
 
     STRM_ASSERT (in); // ttt2 not quite right; could have been deleted externally
 
-    Id3V230Stream* pNewId3V2;
+    Id3V2StreamBase* pNewId3V2;
     try
     {
-        pNewId3V2 = new Id3V230Stream(0, m_notes, in, m_pFileName);
+        if (0 != dynamic_cast<Id3V240Stream*>(pOldId3V2))
+        {
+            pNewId3V2 = new Id3V240Stream(0, m_notes, in, m_pFileName);
+        }
+        else
+        {
+            pNewId3V2 = new Id3V230Stream(0, m_notes, in, m_pFileName);
+        }
     }
     catch (const std::bad_alloc&) { throw; }
     catch (const exception& ex)
@@ -1046,10 +1053,12 @@ void Mp3Handler::reloadId3V2Hlp()
 
     STRM_ASSERT (pOldId3V2->getSize() == pNewId3V2->getSize());
 
+    if (m_pId3V240Stream == pOldId3V2) { m_pId3V240Stream = 0; }
+    if (m_pId3V230Stream == pOldId3V2) { m_pId3V230Stream = 0; }
+    if (Id3V240Stream* p = dynamic_cast<Id3V240Stream*>(pNewId3V2)) { m_pId3V240Stream = p; }
+    if (Id3V230Stream* p = dynamic_cast<Id3V230Stream*>(pNewId3V2)) { m_pId3V230Stream = p; }
     delete pOldId3V2;
     m_vpAllStreams[0] = pNewId3V2;
-    if (m_pId3V240Stream == pOldId3V2) { m_pId3V240Stream = 0; }
-    m_pId3V230Stream = pNewId3V2;
 
     m_notes.addFastSaveWarn();
     m_notes.sort();

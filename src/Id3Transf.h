@@ -70,7 +70,7 @@ public:
     /*override*/ Transformation::Result apply(const Mp3Handler&, const TransfConfig&, const std::string& strOrigSrcName, std::string& strTempName);
     /*override*/ const char* getActionName() const { return getClassName(); }
     /*override*/ QString getVisibleActionName() const;
-    /*override*/ const char* getDescription() const { return QT_TRANSLATE_NOOP("Transformation", "Transforms text frames in ID3V2 encoded as Latin1 to Unicode (UTF16.) The reason to do this is that sometimes non-conforming software treats these frames as they are encoded in a different code page, causing other programs to display unexpected data."); }
+    /*override*/ const char* getDescription() const { return QT_TRANSLATE_NOOP("Transformation", "Transforms text frames in ID3V2 encoded as Latin1 to Unicode (UTF16 for ID3V2.3.0, UTF8 for ID3V2.4.0.) The reason to do this is that sometimes non-conforming software treats these frames as they are encoded in a different code page, causing other programs to display unexpected data."); }
 
     static const char* getClassName() { return QT_TRANSLATE_NOOP("Transformation", "Convert non-ASCII ID3V2 text frames to Unicode"); }
 };

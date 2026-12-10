@@ -48,7 +48,7 @@ using namespace std;
 
 bool Id3V2Cleaner::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8& out)
 {
-    Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), 0, strm.getFileName()); //ttt2 unify code with Id3V2Rescuer
+    Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), 0, strm.getFileName(), Id3V2StreamWriter::getVersion(&strm)); //ttt2 unify code with Id3V2Rescuer
     vector<const Id3V2Frame*> v (strm.getKnownFrames());
     for (int i = 0; i < cSize(v); ++i)
     {
@@ -61,7 +61,7 @@ bool Id3V2Cleaner::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8& out)
                 string s (pFrm->getRawUtf8String());
                 if (!s.empty())
                 {
-                    wrt.addTextFrame(pFrm->m_szName, s); // ttt0 see about TXXX, which isn't text, and how it's used for normalization: Id3V2StreamBase::hasReplayGain() MP3GAIN_MINMAX
+                    wrt.addTextFrame(pFrm->m_szName, s, pFrm); // ttt0 see about TXXX, which isn't text, and how it's used for normalization: Id3V2StreamBase::hasReplayGain() MP3GAIN_MINMAX
                 }
             }
             catch (const Id3V2Frame::UnsupportedId3V2Frame&)
@@ -84,7 +84,7 @@ bool Id3V2Cleaner::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8& out)
     }
 
     TagTimestamp time (strm.getTime());
-    wrt.setRecTime(time); // !!! needed to make sure the 2.3.0 format is used
+    wrt.setRecTime(time, &strm);
 
     wrt.write(out);
 
@@ -162,10 +162,10 @@ bool Id3V2Cleaner::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8& out)
 
 // APIC: if it can be loaded or is unsupported - keep; on error - dump
 // remove empty frames
-// rewrite text frames to discard null terminators
+// Rewrite valid text while preserving its encoding and final terminators.
 bool Id3V2Rescuer::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8* pOut) // nothing gets written if pOut is 0
 {
-    Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), 0, strm.getFileName());
+    Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), 0, strm.getFileName(), Id3V2StreamWriter::getVersion(&strm));
 
     const vector<Id3V2Frame*>& vpFrames (strm.getFrames());
 
@@ -180,7 +180,7 @@ bool Id3V2Rescuer::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8* pOut
                 string s (pFrm->getRawUtf8String());
                 if (!s.empty())
                 {
-                    wrt.addTextFrame(pFrm->m_szName, s);
+                    wrt.addTextFrame(pFrm->m_szName, s, pFrm);
                 }
             }
             catch (const Id3V2Frame::UnsupportedId3V2Frame&)
@@ -203,7 +203,7 @@ bool Id3V2Rescuer::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8* pOut
     }
 
     TagTimestamp time (strm.getTime());
-    wrt.setRecTime(time);
+    wrt.setRecTime(time, &strm);
 
     if (0 != pOut) { wrt.write(*pOut); }
 
@@ -282,7 +282,7 @@ e1:
                 NoteColl notes (20);
                 StringWrp fileName (h.getName());
                 Id3V230Stream strm (0, notes, in, &fileName, Id3V230Stream::ACCEPT_BROKEN);
-                Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), &strm, h.getName());
+                Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), &strm, h.getName());
                 wrt.write(out);
                 bChanged = true;
                 bRecall = true; // !!! now we read whatever frames are available from a broken stream, next time we check for empty or otherwise invalid frames
@@ -293,7 +293,7 @@ e1:
                 NoteColl notes (20);
                 StringWrp fileName (h.getName());
                 Id3V240Stream strm (0, notes, in, &fileName, Id3V240Stream::ACCEPT_BROKEN);
-                Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), &strm, h.getName()); //ttt2 if useFastSave is true there should probably be an automatic reload; OTOH we may want to delay until more transforms are applied, so probably it's OK as is
+                Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), &strm, h.getName()); //ttt2 if useFastSave is true there should probably be an automatic reload; OTOH we may want to delay until more transforms are applied, so probably it's OK as is
                 wrt.write(out);
                 bChanged = true;
                 bRecall = true;
@@ -331,7 +331,7 @@ e1:
 
 void Id3V2UnicodeTransformer::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8& out)
 {
-    Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), 0, strm.getFileName());
+    Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), 0, strm.getFileName(), Id3V2StreamWriter::getVersion(&strm));
 
     const vector<Id3V2Frame*>& vpFrames (strm.getFrames());
 
@@ -356,7 +356,7 @@ void Id3V2UnicodeTransformer::processId3V2Stream(Id3V2StreamBase& strm, ofstream
     }
 
     TagTimestamp time (strm.getTime());
-    wrt.setRecTime(time);
+    wrt.setRecTime(time, &strm);
 
     wrt.write(out);
 }
@@ -450,13 +450,13 @@ PLPAS llpwwe;
 
 bool Id3V2CaseTransformer::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8& out)
 {
-    Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), &strm, strm.getFileName());
+    Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), &strm, strm.getFileName());
 
     {
         const Id3V2Frame* pFrm (strm.getFrame(KnownFrames::LBL_ARTIST()));
         if (0 != pFrm)
         {
-            QString s (convStr(pFrm->getUtf8String()));
+            QString s (convStr(0 != dynamic_cast<const Id3V240Frame*>(pFrm) ? pFrm->getRawUtf8String() : pFrm->getUtf8String()));
             wrt.addTextFrame(KnownFrames::LBL_ARTIST(), convStr(getCaseConv(s, m_pCommonData->m_eCaseForArtists)));
         }
     }
@@ -465,7 +465,7 @@ bool Id3V2CaseTransformer::processId3V2Stream(Id3V2StreamBase& strm, ofstream_ut
         const Id3V2Frame* pFrm (strm.getFrame(KnownFrames::LBL_ALBUM()));
         if (0 != pFrm)
         {
-            QString s (convStr(pFrm->getUtf8String()));
+            QString s (convStr(0 != dynamic_cast<const Id3V240Frame*>(pFrm) ? pFrm->getRawUtf8String() : pFrm->getUtf8String()));
             wrt.addTextFrame(KnownFrames::LBL_ALBUM(), convStr(getCaseConv(s, m_pCommonData->m_eCaseForOthers)));
         }
     }
@@ -474,7 +474,7 @@ bool Id3V2CaseTransformer::processId3V2Stream(Id3V2StreamBase& strm, ofstream_ut
         const Id3V2Frame* pFrm (strm.getFrame(KnownFrames::LBL_COMPOSER()));
         if (0 != pFrm)
         {
-            QString s (convStr(pFrm->getUtf8String()));
+            QString s (convStr(0 != dynamic_cast<const Id3V240Frame*>(pFrm) ? pFrm->getRawUtf8String() : pFrm->getUtf8String()));
             wrt.addTextFrame(KnownFrames::LBL_COMPOSER(), convStr(getCaseConv(s, m_pCommonData->m_eCaseForArtists)));
         }
     }
@@ -483,7 +483,7 @@ bool Id3V2CaseTransformer::processId3V2Stream(Id3V2StreamBase& strm, ofstream_ut
         const Id3V2Frame* pFrm (strm.getFrame(KnownFrames::LBL_TITLE()));
         if (0 != pFrm)
         {
-            QString s (convStr(pFrm->getUtf8String()));
+            QString s (convStr(0 != dynamic_cast<const Id3V240Frame*>(pFrm) ? pFrm->getRawUtf8String() : pFrm->getUtf8String()));
             wrt.addTextFrame(KnownFrames::LBL_TITLE(), convStr(getCaseConv(s, m_pCommonData->m_eCaseForOthers)));
         }
     }
@@ -492,7 +492,7 @@ bool Id3V2CaseTransformer::processId3V2Stream(Id3V2StreamBase& strm, ofstream_ut
         const Id3V2Frame* pFrm (strm.getFrame(KnownFrames::LBL_GENRE()));
         if (0 != pFrm)
         {
-            QString s (convStr(pFrm->getUtf8String()));
+            QString s (convStr(0 != dynamic_cast<const Id3V240Frame*>(pFrm) ? pFrm->getRawUtf8String() : pFrm->getUtf8String()));
             wrt.addTextFrame(KnownFrames::LBL_GENRE(), convStr(getCaseConv(s, m_pCommonData->m_eCaseForOthers)));
         }
     }
@@ -577,7 +577,7 @@ string Id3V1ToId3V2Copier::convert(const string& s)
 
 bool Id3V1ToId3V2Copier::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8& out, Id3V1Stream* pId3V1Stream)
 {
-    Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), &strm, strm.getFileName());
+    Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), &strm, strm.getFileName());
 
     if (strm.getTitle().empty())
     {
@@ -600,7 +600,7 @@ bool Id3V1ToId3V2Copier::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8
     if (0 == strm.getTime().asString()[0])
     {
         string s (pId3V1Stream->getTime().getYear());
-        if (!s.empty()) { wrt.addTextFrame(KnownFrames::LBL_TIME_YEAR_230(), s); }
+        if (!s.empty()) { wrt.setRecTime(TagTimestamp(s)); }
     }
 
     if (strm.getGenre().empty())
@@ -649,7 +649,7 @@ bool Id3V1ToId3V2Copier::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8
 
     if (!bId3V2Found)
     {
-        Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), 0, h.getName());
+        Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), 0, h.getName());
 
         {
             string s (pId3V1Stream->getTitle());
@@ -668,7 +668,7 @@ bool Id3V1ToId3V2Copier::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8
 
         {
             string s (pId3V1Stream->getTime().getYear());
-            if (!s.empty()) { wrt.addTextFrame(KnownFrames::LBL_TIME_YEAR_230(), s); }
+            if (!s.empty()) { wrt.setRecTime(TagTimestamp(s)); }
         }
 
         {
@@ -770,7 +770,7 @@ bool Id3V1ToId3V2Copier::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8
     if (beginsWith(strArtist, strComp + " [") && endsWith(strArtist, "]")) { return NOT_CHANGED; }
 
     { // temp
-        Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), pId3V2, h.getName());
+        Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), pId3V2, h.getName());
         wrt.addTextFrame(KnownFrames::LBL_ARTIST(), strComp + " [" + strArtist + "]");
 
         ifstream_utf8 in (h.getName().c_str(), ios::binary);
@@ -820,7 +820,7 @@ bool Id3V1ToId3V2Copier::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8
     if (!(beginsWith(strArtist, strComp + " [") && endsWith(strArtist, "]"))) { return NOT_CHANGED; }
 
     { // temp
-        Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), pId3V2, h.getName());
+        Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), pId3V2, h.getName());
         //wrt.addTextFrame(KnownFrames::LBL_ARTIST(), strComp + " [" + strArtist + "]");
         wrt.addTextFrame(KnownFrames::LBL_ARTIST(), strArtist.substr(strComp.size() + 2, strArtist.size() - strComp.size() - 3));
 
@@ -875,7 +875,7 @@ bool Id3V1ToId3V2Copier::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8
     if (strComp == strExistingComp) { return NOT_CHANGED; }
 
     { // temp
-        Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), pId3V2, h.getName());
+        Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), pId3V2, h.getName());
         wrt.addTextFrame(KnownFrames::LBL_COMPOSER(), strComp);
 
         ifstream_utf8 in (h.getName().c_str(), ios::binary);
@@ -945,7 +945,7 @@ bool Id3V1ToId3V2Copier::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8
 
 
     { // temp
-        Id3V230StreamWriter wrt (Id3V230StreamWriter::KEEP_ONE_VALID_IMG, m_pCommonData->useFastSave(), pId3V2, h.getName());
+        Id3V2StreamWriter wrt (Id3V2StreamWriter::KEEP_ONE_VALID_IMG, m_pCommonData->useFastSave(), pId3V2, h.getName());
 
         wrt.removeFrames(KnownFrames::LBL_IMAGE());
 
@@ -1009,7 +1009,7 @@ bool Id3V1ToId3V2Copier::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8
     if (nExtraSize <= nOldPaddingSize) { return NOT_CHANGED; }
 
     { // temp
-        Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), pId3V2, h.getName());
+        Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), pId3V2, h.getName());
 
         ifstream_utf8 in (h.getName().c_str(), ios::binary);
         transfConfig.getTempName(strOrigSrcName, getActionName(), strTempName);
@@ -1053,10 +1053,10 @@ bool Id3V1ToId3V2Copier::processId3V2Stream(Id3V2StreamBase& strm, ofstream_utf8
 
     if (0 == pId3V2) { return NOT_CHANGED; }
 
-    if (pId3V2->getPaddingSize() < Id3V230StreamWriter::DEFAULT_EXTRA_SPACE + 512) { return NOT_CHANGED; }
+    if (pId3V2->getPaddingSize() < Id3V2StreamWriter::DEFAULT_EXTRA_SPACE + 512) { return NOT_CHANGED; }
 
     { // temp
-        Id3V230StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), pId3V2, h.getName());
+        Id3V2StreamWriter wrt (m_pCommonData->m_bKeepOneValidImg, m_pCommonData->useFastSave(), pId3V2, h.getName());
 
         ifstream_utf8 in (h.getName().c_str(), ios::binary);
         transfConfig.getTempName(strOrigSrcName, getActionName(), strTempName);

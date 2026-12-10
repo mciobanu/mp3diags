@@ -60,9 +60,11 @@ public:
     // whitespaces at the end of the string are removed;
     std::string getUtf8String() const;
 
-    // for internal processing; similar to getUtf8String() but doesn't replace internal null characters with spaces;
-    // removes trailing nulls and whitespaces, as well as 2.3.0 comments;
-    std::string getRawUtf8String() const;
+    // For writing: retain internal NUL separators and literal genre values in v2.4.
+    // Trailing control characters are removed, except the required TXXX description separator.
+    // The writer restores optional final terminators from the source frame.
+    // Pass false when converting v2.4 text to v2.3 display conventions.
+    std::string getRawUtf8String(bool bPreserveLists = true) const;
 
     bool isTxxx() const;
     bool isGenre() const;
@@ -107,7 +109,7 @@ protected:
 private:
     // may return multiple null characters; it's the job of getUtf8String() to deal with them;
     // chars after the first null are considered comments (or after the second null, for TXXX);
-    virtual std::string getUtf8StringImpl() const = 0;
+    virtual std::string getUtf8StringImpl(bool bPreserveLists = false) const = 0;
 
     friend class boost::serialization::access;
     template<class Archive>

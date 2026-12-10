@@ -84,7 +84,7 @@ QImage ImageInfo::getImage(int nMaxWidth /* = -1*/, int nMaxHeight /* = -1*/) co
 
 bool ImageInfo::operator==(const ImageInfo& other) const
 {
-    return m_eCompr == other.m_eCompr /*&& m_eStatus == other.m_eStatus*/ && m_nWidth == other.m_nWidth && m_compressedImg == other.m_compressedImg; // !!! related to Id3V230StreamWriter::addImage() status is ignored in both places //ttt2 review decision to ignore status
+    return m_eCompr == other.m_eCompr /*&& m_eStatus == other.m_eStatus*/ && m_nWidth == other.m_nWidth && m_compressedImg == other.m_compressedImg; // !!! related to Id3V2StreamWriter::addImage() status is ignored in both places //ttt2 review decision to ignore status
 }
 
 
@@ -380,6 +380,16 @@ static QString singleWordMiddleSentence(const QString& s)
 
 QString getCaseConv(const QString& s, TextCaseOptions eCase)
 {
+    if (s.contains(QChar(0)))
+    {
+        QStringList values (s.split(QChar(0), QString::KeepEmptyParts));
+        for (int i = 0; i < values.size(); ++i)
+        {
+            values[i] = getCaseConv(values[i], eCase);
+        }
+        return values.join(QChar(0));
+    }
+
     switch(eCase)
     {
     //case TC_NONE: CB_ASSERT (false);
@@ -481,6 +491,3 @@ string ExternalToolInfo::asString()
     default: CB_ASSERT(false);
     }
 }
-
-
-

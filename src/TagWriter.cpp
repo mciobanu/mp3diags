@@ -432,6 +432,8 @@ void Mp3HandlerTagData::setUp()
             if (ASSIGNED != inf.m_eStatus)
             {
                 inf.m_strValue.clear();
+                inf.m_strRawValue.clear();
+                inf.m_bHasRawValue = false;
                 inf.m_eStatus = EMPTY;
                 bool bId3V2Found (false);
 
@@ -444,10 +446,34 @@ void Mp3HandlerTagData::setUp()
                     if (!s.empty())
                     {
                         bool bId3V2Val (true);
+                        const Id3V240Frame* pTextFrame (0);
+                        if (const Id3V240Stream* pTag = dynamic_cast<const Id3V240Stream*>(p))
+                        {
+                            const char* szFrame (0);
+                            switch (f)
+                            {
+                            case TagReader::TITLE: szFrame = KnownFrames::LBL_TITLE(); break;
+                            case TagReader::ARTIST: szFrame = KnownFrames::LBL_ARTIST(); break;
+                            case TagReader::TRACK_NUMBER: szFrame = KnownFrames::LBL_TRACK_NUMBER(); break;
+                            case TagReader::GENRE: szFrame = KnownFrames::LBL_GENRE(); break;
+                            case TagReader::ALBUM: szFrame = KnownFrames::LBL_ALBUM(); break;
+                            case TagReader::COMPOSER: szFrame = KnownFrames::LBL_COMPOSER(); break;
+                            default: break;
+                            }
+                            if (0 != szFrame) { pTextFrame = dynamic_cast<const Id3V240Frame*>(pTag->getFrame(szFrame)); }
+                        }
+                        string strRawValue (0 != pTextFrame ? pTextFrame->getRawUtf8String() : s);
+                        const auto changeCase = [&](TextCaseOptions eCase)
+                        {
+                            strRawValue = convStr(getCaseConv(convStr(strRawValue), eCase));
+                            string display (0 != pTextFrame ? pTextFrame->formatTextForDisplay(strRawValue) : strRawValue);
+                            rtrim(display);
+                            return display;
+                        };
 
                         if ((TagReader::ARTIST == f || TagReader::COMPOSER == f) && TC_NONE != m_pTagWriter->m_eArtistCase)
                         {
-                            string s1 (convStr(getCaseConv(convStr(s), m_pTagWriter->m_eArtistCase)));
+                            string s1 (changeCase(m_pTagWriter->m_eArtistCase));
                             if (s1 != s)
                             {
                                 s = s1;
@@ -457,7 +483,7 @@ void Mp3HandlerTagData::setUp()
 
                         if ((TagReader::TITLE == f || TagReader::ALBUM == f) && TC_NONE != m_pTagWriter->m_eTitleCase) //ttt2 perhaps include genre as well
                         {
-                            string s1 (convStr(getCaseConv(convStr(s), m_pTagWriter->m_eTitleCase)));
+                            string s1 (changeCase(m_pTagWriter->m_eTitleCase));
                             if (s1 != s)
                             {
                                 s = s1;
@@ -466,6 +492,8 @@ void Mp3HandlerTagData::setUp()
                         }
 
                         inf.m_strValue = s;
+                        inf.m_strRawValue = strRawValue;
+                        inf.m_bHasRawValue = (strRawValue != s);
 
                         if (bId3V2Val)
                         {
@@ -573,6 +601,13 @@ void Mp3HandlerTagData::setUp()
 void Mp3HandlerTagData::setData(int nField, const std::string& s)
 {
     if (s == m_vValueInfo[nField].m_strValue) { return; }
+    setData(nField, s, s);
+}
+
+
+void Mp3HandlerTagData::setData(int nField, const std::string& s, const std::string& strRawValue)
+{
+    if (s == m_vValueInfo[nField].m_strValue && strRawValue == getDataForWriting(nField)) { return; }
 
     if (TagReader::ARTIST == nField)
     {
@@ -623,6 +658,8 @@ void Mp3HandlerTagData::setData(int nField, const std::string& s)
     }
 
     m_vValueInfo[nField].m_strValue = s1;
+    m_vValueInfo[nField].m_strRawValue = (strRawValue == s ? s1 : strRawValue);
+    m_vValueInfo[nField].m_bHasRawValue = (m_vValueInfo[nField].m_strRawValue != s1);
     m_vValueInfo[nField].m_eStatus = ASSIGNED;
     //ttt2 a check for track numbers would make some sense, but there are many formats for track numbers, e.g. "3", "03", "3/9", "03/09", "A03" (for cassettes), others for vinyl
 }
@@ -1164,7 +1201,7 @@ void TagWriter::reloadAll(string strCrt, bool bClearData, bool bClearAssgn)
                 {
                     if (Mp3HandlerTagData::ASSIGNED == src.getStatus(j)) // !!! TagReader::FEATURE_ON_POS[] doesn't matter, because it's just a permutation, which is applied to both src and dest
                     {
-                        dest.setData(j, src.getData(j));
+                        dest.setData(j, src.getData(j), src.getDataForWriting(j));
                         dest.setStatus(j, Mp3HandlerTagData::ASSIGNED);
                     }
                 }
@@ -1535,7 +1572,7 @@ AssgnBtnWrp::State TagWriter::updateAssigned(const vector<pair<int, int> >& vFie
 
         //const Mp3HandlerTagData& d (*m_pTagWriter->m_vpMp3HandlerTagData[nSong]);
 
-        OrigValue val (OrigValue(nSong, nField, getData(nSong, nField), getStatus(nSong, nField)));
+        OrigValue val (OrigValue(nSong, nField, getData(nSong, nField), m_vpMp3HandlerTagData[nSong]->getDataForWriting(nField), getStatus(nSong, nField)));
         set<OrigValue>::iterator it (m_sSelOrigVal.find(val));
         const OrigValue& insVal (it == m_sSelOrigVal.end() ? val : *it); // !!! the test is needed because after toggling from assigned to unassigned the shown value changes to reflect the first tag; then when toggling back we need the old value, to restore
         //cout << "   adding " << insVal.m_nSong << ":" << insVal.m_nField << " " << insVal.m_strVal << endl;
@@ -1714,7 +1751,7 @@ AssgnBtnWrp::State TagWriter::toggleAssigned(AssgnBtnWrp::State eCrtState)
             for (set<OrigValue>::iterator it = m_sSelOrigVal.begin(), end = m_sSelOrigVal.end(); it != end; ++it)
             {
                 const OrigValue& val (*it);
-                setData(val.m_nSong, val.m_nField, val.m_strVal);
+                m_vpMp3HandlerTagData[val.m_nSong]->setData(val.m_nField, val.m_strVal, val.m_strRawVal);
                 setStatus(val.m_nSong, val.m_nField, val.m_eStatus);
             }
             eRes = AssgnBtnWrp::SOME_ASSGN;
@@ -1761,9 +1798,10 @@ void TagWriter::copyFirst()
     {
         int nField (*it);
         string s (getData(0, nField));
+        string raw (m_vpMp3HandlerTagData[0]->getDataForWriting(nField));
         for (int i = 1, n = cSize(m_vpMp3HandlerTagData); i < n; ++i) // !!! i starts at 1;
         {
-            setData(i, nField, s);
+            m_vpMp3HandlerTagData[i]->setData(nField, s, raw);
         }
     }
 

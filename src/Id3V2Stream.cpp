@@ -517,13 +517,12 @@ string Id3V2Frame::getUtf8String() const
 }
 
 
-// for internal processing; similar to getUtf8String() but doesn't replace internal null characters with spaces;
-// removes trailing nulls and whitespaces, as well as 2.3.0 comments;
-string Id3V2Frame::getRawUtf8String() const
+// Keep internal separators for writing; the display conversion is optional for v2.3 output.
+string Id3V2Frame::getRawUtf8String(bool bPreserveLists) const
 {
     try
     {
-        string s (getUtf8StringImpl());
+        string s (getUtf8StringImpl(bPreserveLists));
 
         int i (cSize(s) - 1);
         for (; i >= 0; --i)
@@ -536,6 +535,12 @@ string Id3V2Frame::getRawUtf8String() const
         }
 
         ++i;
+        if (isTxxx())
+        {
+            // An empty value still needs the separator after its description.
+            const string::size_type nSep (s.find('\0'));
+            if (string::npos != nSep && i <= int(nSep)) { i = int(nSep) + 1; }
+        }
         if (i < cSize(s))
         {
             s.erase(i);
@@ -1509,13 +1514,13 @@ vector<const Id3V2Frame*> Id3V2StreamBase::getKnownFrames() const // to be used 
 
         if (KnownFrames::getKnownFrames().count(p->m_szName) > 0 || p->isTxxx())
         {
-            // add if known except if a picture with the same type was already added; don't add duplicates even if Id3V230StreamWriter could take care of them, because it keeps the last value and we want the first one
+            // add if known except if a picture with the same type was already added; don't add duplicates even if Id3V2StreamWriter could take care of them, because it keeps the last value and we want the first one
             bool bAdd (true);
             for (int j = 0; j < cSize(v); ++j)
             {
                 if (p->m_nPictureType == v[j]->m_nPictureType && 0 == strcmp(v[j]->m_szName, p->m_szName))
                 {
-                    // !!! important for both image and non-image frames; while Id3V230StreamWriter would remove duplicates as configured, we want to get rid of them now, so the first value is kept; Id3V230StreamWriter removes old values as new ones are added, which would keep the last value
+                    // !!! important for both image and non-image frames; while Id3V2StreamWriter would remove duplicates as configured, we want to get rid of them now, so the first value is kept; Id3V2StreamWriter removes old values as new ones are added, which would keep the last value
                     //ttt2 not always right for multiple pictures if "keep one" is checked;
 
                     bAdd = false;

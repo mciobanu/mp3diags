@@ -672,6 +672,7 @@ CommonData::CommonData(
     g_pCommonData = this;
 
     m_vpAllTransf.push_back(new SingleBitRepairer());
+    m_vpAllTransf.push_back(new UnreadableAudioFrameRecoverer());
     m_vpAllTransf.push_back(new InnerNonAudioRemover());
 
     m_vpAllTransf.push_back(new UnknownDataStreamRemover());

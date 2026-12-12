@@ -362,6 +362,8 @@ public:
     virtual const char* getActionName() const = 0; // should return the same thing for all objects of a class, as this is used in string comparisons in several places (visible transformations, custom transformation lists, ...)
     virtual QString getVisibleActionName() const { return tr(getActionName()); } // to be used only by the UI, providing more details to the user
     virtual const char* getDescription() const = 0;
+    // Details of the last application, appended to the CLI's "applied" line.
+    virtual std::string getLogDetails() const { return std::string(); }
 
     virtual bool acceptsFastSave() const { return false; } // whether to consider Mp3Handler::m_nFastSaveTime as a match when deciding if a file was changed (so a transformation can't be applied)
 

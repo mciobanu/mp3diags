@@ -29,6 +29,17 @@
 
 class DataStream;
 
+class UnreadableAudioFrameRecoverer : public Transformation
+{
+    std::string m_strLogDetails;
+public:
+    /*override*/ Transformation::Result apply(const Mp3Handler&, const TransfConfig&, const std::string& strOrigSrcName, std::string& strTempName);
+    /*override*/ const char* getActionName() const { return getClassName(); }
+    /*override*/ std::string getLogDetails() const { return m_strLogDetails; }
+    /*override*/ const char* getDescription() const { return QT_TRANSLATE_NOOP("Transformation", "Recovers readable audio from DataBack read-error sectors, isolated invalid frame headers, invalid decoding parameters, unavailable reservoir data, and truncated final frames, preserving timing. Uses surviving channel granules, partially readable side information, and complete Huffman codewords before an erased region. Surviving audio is copied without re-encoding; only unrecoverable audio is silenced. Supports MPEG-1, MPEG-2 and MPEG-2.5 Layer III CBR without CRC, only when surviving headers confirm an unambiguous frame grid. Files without identifiable damage remain unchanged."); }
+    static const char* getClassName() { return QT_TRANSLATE_NOOP("Transformation", "Recover unreadable audio frames"); }
+};
+
 //===================================================================================================================
 
 

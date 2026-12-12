@@ -425,7 +425,10 @@ bool Mp3Transformer::transform()
                         CB_ASSERT (!m_pCommonData->m_strTransfLog.empty()); //ttt0 triggered according to https://sourceforge.net/p/mp3diags/tickets/45/ ; however, the code is quite simple and it doesn't seem to be a valid reason for m_strTransfLog to be empty (aside from corrupted memory) ; according to https://sourceforge.net/p/mp3diags/tickets/49/ removing the .dat file solved the issue
                         if (0 != m_pLog)
                         {
-                            (*m_pLog) << "applied " << t.getActionName() << " to " << pNewHndl.get()->getName() << endl;
+                            (*m_pLog) << "applied " << t.getActionName() << " to " << pNewHndl.get()->getName();
+                            const string details (t.getLogDetails());
+                            if (!details.empty()) { (*m_pLog) << "; " << details; }
+                            (*m_pLog) << endl;
                         }
                         if (m_pCommonData->m_bLogTransf)
                         {

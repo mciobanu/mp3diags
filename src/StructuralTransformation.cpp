@@ -28,6 +28,7 @@
 #include  "Id3V230Stream.h"
 #include  "Id3V240Stream.h"
 #include  "ApeStream.h"
+#include  "LyricsStream.h"
 
 
 using namespace std;
@@ -537,6 +538,13 @@ void XingLameCbrRemover::setupDiscarded(const Mp3Handler& h)
 /*override*/ bool Id3V1Remover::matches(DataStream* pDataStream) const
 {
     Id3V1Stream* p (dynamic_cast<Id3V1Stream*>(pDataStream));
+    return 0 != p;
+}
+
+
+/*override*/ bool LyricsRemover::matches(DataStream* pDataStream) const
+{
+    LyricsStream* p (dynamic_cast<LyricsStream*>(pDataStream));
     return 0 != p;
 }
 

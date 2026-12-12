@@ -33,7 +33,7 @@ struct Id3V230Frame : public Id3V2Frame
 
 public:
     Id3V230Frame(NoteColl& notes, std::istream& in, std::streampos pos, bool bHasUnsynch, std::streampos posNext, StringWrp* pFileName);
-    Id3V230Frame(const std::string& strName, std::vector<char>& vcData); // needed by Id3V230StreamWriter::addBinaryFrame(), so objects created with this constructor don't get serialized; destroys vcData by doing a swap for its own representation
+    Id3V230Frame(const std::string& strName, std::vector<char>& vcData); // needed by Id3V2StreamWriter::addBinaryFrame(), so objects created with this constructor don't get serialized; destroys vcData by doing a swap for its own representation
     /*override*/ ~Id3V230Frame();
 
     /*override*/ bool discardOnChange() const;
@@ -41,7 +41,7 @@ public:
 private:
     // may return multiple null characters; it's the job of getUtf8String() to deal with them;
     // chars after the first null are considered comments (or after the second null, for TXXX);
-    /*override*/ std::string getUtf8StringImpl() const;
+    /*override*/ std::string getUtf8StringImpl(bool bPreserveLists) const;
 
     friend class boost::serialization::access;
     Id3V230Frame() {} // serialization-only constructor
@@ -90,23 +90,32 @@ class Id3V240Stream;
 class CommonData;
 
 
-class Id3V230StreamWriter
+class Id3V2StreamWriter
 {
     std::vector<const Id3V2Frame*> m_vpOwnFrames;
     std::vector<const Id3V2Frame*> m_vpAllFrames;
     bool m_bKeepOneValidImg;
     bool m_bFastSave;
+    bool m_bWriteV240;
+    const Id3V2StreamBase* m_pSource;
     const std::string m_strDebugFileName; // used only to show debug info from asserts
 
 public:
+    enum Version { KEEP_VERSION, ID3V230 = 3, ID3V240 = 4 };
+    // Preserve the source version; new tags default to ID3V2.3.0.
+    static Version getVersion(const Id3V2StreamBase*);
+    Version getVersion() const { return m_bWriteV240 ? ID3V240 : ID3V230; }
     enum { KEEP_ALL_IMG, KEEP_ONE_VALID_IMG };
-    Id3V230StreamWriter(bool bKeepOneValidImg, bool bFastSave, Id3V2StreamBase*, const std::string& strDebugFileName); // if bKeepOneValidImg is true, at most an APIC frame is kept, and it has to be valid or at least link; Id3V2StreamBase* may be 0;
-    ~Id3V230StreamWriter();
+    Id3V2StreamWriter(bool bKeepOneValidImg, bool bFastSave, Id3V2StreamBase*, const std::string& strDebugFileName, Version eVersion = KEEP_VERSION); // if bKeepOneValidImg is true, at most an APIC frame is kept, and it has to be valid or at least link; Id3V2StreamBase* may be 0;
+    ~Id3V2StreamWriter();
 
 
     void removeFrames(const std::string& strName, int nPictureType = -1); // if multiple frames with the same name exist, they are all removed; asserts that nPictureType is -1 for non-APIC frames; if nPictureType is -1 and strName is APIC, it removes all APIC frames
     //void removeApicFrames(const std::vector<char>& vcData, int nPictureType); // an APIC frame is removed iff it has the image in vcData or the type nPictureType (or both)
-    void addTextFrame(const std::string& strName, const std::string& strVal); // strVal is UTF8; the frame will use ASCII if possible and UTF16 otherwise (so if there's a char with a code above 127, UTF16 gets used, to avoid codepage issues for codes between 128 and 255); nothing is added if strVal is empty; all zeroes are saved and not considered terminators;
+    // strVal is UTF8. Preserve the source frame's encoding, UTF16 byte order and final NUL terminators.
+    // pSource is used by transformations rebuilding a tag from scratch; otherwise look up the original frame.
+    // New frames use UTF8 in v2.4, ASCII or UTF16 in v2.3. Embedded zeroes are preserved.
+    void addTextFrame(const std::string& strName, const std::string& strVal, const Id3V2Frame* pSource = 0);
     void addBinaryFrame(const std::string& strName, std::vector<char>& vcData); // destroys vcData by doing a swap for its own representation; asserts that strName is not APIC
 
     // the image type is ignored; images are always added as cover;
@@ -116,7 +125,7 @@ public:
 
     void addNonOwnedFrame(const Id3V2Frame* p);
 
-    void setRecTime(const TagTimestamp& time);
+    void setRecTime(const TagTimestamp& time, const Id3V2StreamBase* pSource = 0);
 
     // this only changes the frames that correspond to the active settings in the configuration;
     // if WMP handling is disabled, TPE2 is left untouched; if WMP handling is enabled, TPE2 is either removed or set to "Various Artists", based on "b"

@@ -176,7 +176,7 @@ Id3V230Frame::Id3V230Frame(NoteColl& notes, istream& in, streampos pos, bool bHa
 }
 
 
-// needed by Id3V230StreamWriter::addBinaryFrame(), so objects created with this constructor don't get serialized; destroys vcData by doing a swap for its own representation
+// needed by Id3V2StreamWriter::addBinaryFrame(), so objects created with this constructor don't get serialized; destroys vcData by doing a swap for its own representation
 Id3V230Frame::Id3V230Frame(const std::string& strName, vector<char>& vcData) : Id3V2Frame(0, Id3V2Frame::NO_UNSYNCH, 0)
 {
     CB_CHECK (4 == cSize(strName), NotId3V2Frame);
@@ -206,7 +206,7 @@ Id3V230Frame::Id3V230Frame(const std::string& strName, vector<char>& vcData) : I
 
 // may return multiple null characters; it's the job of getUtf8String() to deal with them;
 // chars after the first null are considered comments (or after the second null, for TXXX);
-string Id3V230Frame::getUtf8StringImpl() const
+string Id3V230Frame::getUtf8StringImpl(bool /*bPreserveLists*/) const
 {
     if ('T' != m_szName[0])
     {
@@ -341,7 +341,7 @@ Id3V230Stream::Id3V230Stream(int nIndex, NoteColl& notes, istream& in, StringWrp
     default:;
     }
 
-    if (m_nPaddingSize > Id3V230StreamWriter::DEFAULT_EXTRA_SPACE + 4096) //ttt2 hard-coded
+    if (m_nPaddingSize > Id3V2StreamWriter::DEFAULT_EXTRA_SPACE + 4096) //ttt2 hard-coded
     {
         MP3_NOTE (m_pos + (getSize() - m_nPaddingSize), id3v2PaddingTooLarge);
     }
@@ -402,7 +402,7 @@ Id3V230Stream::Id3V230Stream(int nIndex, NoteColl& notes, istream& in, StringWrp
 //============================================================================================================
 
 
-Id3V230StreamWriter::~Id3V230StreamWriter()
+Id3V2StreamWriter::~Id3V2StreamWriter()
 {
     /*for (int i = 0; i < cSize(m_vpOwnFrames); ++i)
     {
@@ -414,7 +414,13 @@ Id3V230StreamWriter::~Id3V230StreamWriter()
 
 
 
-Id3V230StreamWriter::Id3V230StreamWriter(bool bKeepOneValidImg, bool bFastSave, Id3V2StreamBase* p, const std::string& strDebugFileName) : m_bKeepOneValidImg(bKeepOneValidImg), m_bFastSave(bFastSave), m_strDebugFileName(strDebugFileName)
+Id3V2StreamWriter::Version Id3V2StreamWriter::getVersion(const Id3V2StreamBase* p)
+{
+    return 0 != dynamic_cast<const Id3V240Stream*>(p) ? ID3V240 : ID3V230;
+}
+
+
+Id3V2StreamWriter::Id3V2StreamWriter(bool bKeepOneValidImg, bool bFastSave, Id3V2StreamBase* p, const std::string& strDebugFileName, Version eVersion) : m_bKeepOneValidImg(bKeepOneValidImg), m_bFastSave(bFastSave), m_bWriteV240(ID3V240 == (KEEP_VERSION == eVersion ? getVersion(p) : eVersion)), m_pSource(p), m_strDebugFileName(strDebugFileName)
 {
     if (0 != p)
     {
@@ -430,14 +436,14 @@ Id3V230StreamWriter::Id3V230StreamWriter(bool bKeepOneValidImg, bool bFastSave, 
                 {
                     bool bCopyFrame (true);
 
-                    if ('T' == q->m_szName[0] && q->m_nMemDataSize > 0 && 0 != dynamic_cast<const Id3V240Frame*>(q))
+                    if (!m_bWriteV240 && 'T' == q->m_szName[0] && q->m_nMemDataSize > 0 && 0 != dynamic_cast<const Id3V240Frame*>(q))
                     { // check for UTF-8 encoding
                         Id3V2FrameDataLoader ldr (*q);
                         const char* pData (ldr.getData());
                         if (3 == pData[0])
                         { // UTF-8
                             bCopyFrame = false;
-                            addTextFrame(q->m_szName, q->getRawUtf8String());
+                            addTextFrame(q->m_szName, q->getRawUtf8String(false));
                         }
                     }
 
@@ -466,6 +472,9 @@ Id3V230StreamWriter::Id3V230StreamWriter(bool bKeepOneValidImg, bool bFastSave, 
             m_vpAllFrames.insert(m_vpAllFrames.end(), p->getFrames().begin(), p->getFrames().end());
         }
 
+        // Keep v2.4 timestamps verbatim, including precision the editor cannot represent.
+        if (m_bWriteV240 && ID3V240 == getVersion(p)) { return; }
+
         TagTimestamp time;
         try
         {
@@ -481,23 +490,30 @@ Id3V230StreamWriter::Id3V230StreamWriter(bool bKeepOneValidImg, bool bFastSave, 
 
 
 
-void Id3V230StreamWriter::setRecTime(const TagTimestamp& time)
+void Id3V2StreamWriter::setRecTime(const TagTimestamp& time, const Id3V2StreamBase* pSource)
 {
     removeFrames(KnownFrames::LBL_TIME_YEAR_230());
     removeFrames(KnownFrames::LBL_TIME_DATE_230());
     removeFrames(KnownFrames::LBL_TIME_240());
 
     if (0 == time.getYear()[0]) { return; }
-    addTextFrame(KnownFrames::LBL_TIME_YEAR_230(), time.getYear());
+    if (m_bWriteV240)
+    {
+        string s (time.asString());
+        if (s.size() > 10) { s[10] = 'T'; }
+        addTextFrame(KnownFrames::LBL_TIME_240(), s, 0 != pSource ? pSource->getFrame(KnownFrames::LBL_TIME_240()) : 0);
+        return;
+    }
+    addTextFrame(KnownFrames::LBL_TIME_YEAR_230(), time.getYear(), 0 != pSource ? pSource->getFrame(KnownFrames::LBL_TIME_YEAR_230()) : 0);
     if (0 == time.getDayMonth()[0]) { return; }
-    addTextFrame(KnownFrames::LBL_TIME_DATE_230(), time.getDayMonth());
+    addTextFrame(KnownFrames::LBL_TIME_DATE_230(), time.getDayMonth(), 0 != pSource ? pSource->getFrame(KnownFrames::LBL_TIME_DATE_230()) : 0);
 }
 
 
 // this only changes the frames that correspond to the active settings in the configuration;
 // if WMP handling is disabled, TPE2 is left untouched; if WMP handling is enabled, TPE2 is either removed or set to "Various Artists", based on "b"
 // if iTunes handling is disabled, TCON is left untouched; if WMP handling is enabled, TCON is either removed or set to "1", based on "b"
-void Id3V230StreamWriter::setVariousArtists(bool b)
+void Id3V2StreamWriter::setVariousArtists(bool b)
 {
     const CommonData* pCommonData (getCommonData());
 
@@ -564,9 +580,102 @@ namespace
 
 BOOST_STATIC_ASSERT(2 == sizeof(ushort));
 
-// strVal is UTF8; the frame will use ASCII if possible and UTF16 otherwise (so if there's a char with a code above 127, UTF16 gets used, to avoid codepage issues for codes between 128 and 255); nothing is added if strVal is empty; all zeroes are saved and not considered terminators;
-void Id3V230StreamWriter::addTextFrame(const std::string& strName, const std::string& strVal)
+namespace
 {
+    int trailingTextTerminators(const char* pData, int nSize, bool bTxxx)
+    {
+        if (nSize < 1 || pData[0] < 0 || pData[0] > 3) { return 0; }
+        const int nWidth (1 == pData[0] || 2 == pData[0] ? 2 : 1);
+        int nStart (1 + (1 == pData[0] ? 2 : 0)); // skip encoding byte and BOM
+        if (nSize < nStart || (nSize - nStart) % nWidth != 0) { return 0; }
+        const auto isNull = [&](int nPos)
+        {
+            return 0 == pData[nPos] && (1 == nWidth || 0 == pData[nPos + 1]);
+        };
+        if (bTxxx)
+        {
+            // The description/value separator is required, not an optional final terminator.
+            for (int i = nStart; i + nWidth <= nSize; i += nWidth)
+            {
+                if (isNull(i)) { nStart = i + nWidth; break; }
+            }
+        }
+        int nEnd (nSize);
+        while (nEnd - nWidth >= nStart && isNull(nEnd - nWidth)) { nEnd -= nWidth; }
+        return (nSize - nEnd) / nWidth;
+    }
+}
+
+// Keep the source encoding and optional final terminators. New v2.3 frames retain the ASCII/UTF16 policy.
+void Id3V2StreamWriter::addTextFrame(const std::string& strName, const std::string& strVal, const Id3V2Frame* pSource)
+{
+    int nEncoding (m_bWriteV240 ? 3 : -1);
+    bool bLittleEndian (Q_BYTE_ORDER == Q_LITTLE_ENDIAN);
+    int nTerminators (0);
+    const bool bTxxx ("TXXX" == strName);
+    if (0 == pSource && 0 != m_pSource) { pSource = m_pSource->getFrame(strName.c_str()); }
+    if (0 != pSource && pSource->m_nMemDataSize > 0)
+    {
+        Id3V2FrameDataLoader ldr (*pSource);
+        const unsigned char* pData (reinterpret_cast<const unsigned char*>(ldr.getData()));
+        nTerminators = trailingTextTerminators(ldr.getData(), pSource->m_nMemDataSize, bTxxx);
+        if (pData[0] <= (m_bWriteV240 ? 3 : 1))
+        {
+            nEncoding = pData[0];
+            if (1 == nEncoding && pSource->m_nMemDataSize >= 3)
+            {
+                bLittleEndian = (0xff == pData[1] && 0xfe == pData[2]);
+            }
+        }
+    }
+    const auto addTextData = [&](vector<char>& vcData)
+    {
+        const int nMissing (nTerminators - trailingTextTerminators(&vcData[0], cSize(vcData), bTxxx));
+        if (nMissing > 0)
+        {
+            const int nWidth (1 == vcData[0] || 2 == vcData[0] ? 2 : 1);
+            vcData.insert(vcData.end(), nMissing * nWidth, '\0');
+        }
+        addBinaryFrame(strName, vcData);
+    };
+    if (nEncoding >= 0)
+    {
+        const QString text (convStr(strVal));
+        if (0 == nEncoding)
+        {
+            for (int i = 0; i < text.size(); ++i)
+            {
+                if (text[i].unicode() > 255) { nEncoding = m_bWriteV240 ? 3 : 1; break; }
+            }
+        }
+        vector<char> vcData (1, char(nEncoding));
+        if (0 == nEncoding)
+        {
+            const QByteArray latin1 (text.toLatin1());
+            vcData.insert(vcData.end(), latin1.constData(), latin1.constData() + latin1.size());
+        }
+        else if (3 == nEncoding)
+        {
+            vcData.insert(vcData.end(), strVal.begin(), strVal.end());
+        }
+        else
+        {
+            if (2 == nEncoding) { bLittleEndian = false; }
+            if (1 == nEncoding)
+            {
+                vcData.push_back(char(bLittleEndian ? 0xff : 0xfe));
+                vcData.push_back(char(bLittleEndian ? 0xfe : 0xff));
+            }
+            for (int i = 0; i < text.size(); ++i)
+            {
+                const ushort c (text[i].unicode());
+                vcData.push_back(char(bLittleEndian ? c & 0xff : c >> 8));
+                vcData.push_back(char(bLittleEndian ? c >> 8 : c & 0xff));
+            }
+        }
+        addTextData(vcData);
+        return;
+    }
 //http://www.id3.org/id3v2.3.0#head-1a37d4a15deafc294208ccfde950f77e47000bca
     bool bIsAscii (true);
     int n (cSize(strVal));
@@ -617,12 +726,12 @@ void Id3V230StreamWriter::addTextFrame(const std::string& strName, const std::st
 
     //inspect(p, nSize);
 
-    addBinaryFrame(strName, vcData);
+    addTextData(vcData);
 }
 
 
 // destroys vcData by doing a swap for its own representation; asserts that strName is not APIC
-void Id3V230StreamWriter::addBinaryFrame(const std::string& strName, vector<char>& vcData)
+void Id3V2StreamWriter::addBinaryFrame(const std::string& strName, vector<char>& vcData)
 {
     Id3V230Frame* p (new Id3V230Frame(strName, vcData));
     CB_ASSERT1 (0 != strcmp(KnownFrames::LBL_IMAGE(), p->m_szName), m_strDebugFileName);
@@ -637,7 +746,7 @@ void Id3V230StreamWriter::addBinaryFrame(const std::string& strName, vector<char
 // the image type is ignored; images are always added as cover;
 // if there is an APIC frame with the same image, it is removed (it doesn't matter if it has different type, description ...); // ttt2 description should be counted too, if used
 // if cover image already exists it is removed;
-void Id3V230StreamWriter::addImg(std::vector<char>& vcData)
+void Id3V2StreamWriter::addImg(std::vector<char>& vcData)
 {
     int n (cSize(vcData));
     char* p (&vcData[0]);
@@ -688,7 +797,7 @@ e1:
 
 
 // for UTF8 text frames, a new, owned, frame will be added instead
-void Id3V230StreamWriter::addNonOwnedFrame(const Id3V2Frame* p)
+void Id3V2StreamWriter::addNonOwnedFrame(const Id3V2Frame* p)
 {
 //qDebug("add %p", p);
 //qDebug("  add %p", pData);
@@ -698,13 +807,13 @@ void Id3V230StreamWriter::addNonOwnedFrame(const Id3V2Frame* p)
         // m_vpAllFrames.insert(m_vpAllFrames.begin(), p); //ttt2 putting a front cover image after a back cover might not be the best idea; see if it makes sense to sort the frames; (perhaps have something to sort all frames before saving)
     }
 
-    if ('T' == p->m_szName[0] && p->m_nMemDataSize > 0 && 0 != dynamic_cast<const Id3V240Frame*>(p))
+    if (!m_bWriteV240 && 'T' == p->m_szName[0] && p->m_nMemDataSize > 0 && 0 != dynamic_cast<const Id3V240Frame*>(p))
     { // check for UTF-8 encoding; for UTF8 an owned frame will be added instead
         Id3V2FrameDataLoader ldr (*p);
         const char* pData (ldr.getData());
         if (3 == pData[0])
         { // UTF-8
-            addTextFrame(p->m_szName, p->getRawUtf8String());
+            addTextFrame(p->m_szName, p->getRawUtf8String(false));
             return;
         }
     }
@@ -715,7 +824,7 @@ void Id3V230StreamWriter::addNonOwnedFrame(const Id3V2Frame* p)
 
 
 // if multiple frames with the same name exist, they are all removed; asserts that nPictureType is -1 for non-APIC frames; if nPictureType is -1 and strName is APIC, it removes all APIC frames
-void Id3V230StreamWriter::removeFrames(const std::string& strName, int nPictureType /* = -1*/)
+void Id3V2StreamWriter::removeFrames(const std::string& strName, int nPictureType /* = -1*/)
 {
     const Id3V2Frame* p;
 
@@ -750,7 +859,7 @@ static int getUnsynchVal(int x)
 }
 
 
-/*static*/ const int Id3V230StreamWriter::DEFAULT_EXTRA_SPACE (1024);
+/*static*/ const int Id3V2StreamWriter::DEFAULT_EXTRA_SPACE (1024);
 
 
 
@@ -759,12 +868,13 @@ static int getUnsynchVal(int x)
 // if nTotalSize is <0 and m_bFastSave is true, there will be a padding of around ImageInfo::MAX_IMAGE_SIZE+Id3V2Expander::EXTRA_SPACE;
 // if (nTotalSize is <0 and m_bFastSave is false) or if nTotalSize is 0 (regardless of m_bFastSave), there will be a padding of between DEFAULT_EXTRA_SPACE and DEFAULT_EXTRA_SPACE + 511;
 // (0 discards extra padding regardless of m_bFastSave)
-void Id3V230StreamWriter::write(ostream& out, int nTotalSize /* = -1*/) const
+void Id3V2StreamWriter::write(ostream& out, int nTotalSize /* = -1*/) const
 {
     int n (cSize(m_vpAllFrames));
     //if (0 == n) { return; }
 
     char bfr [Id3V230Stream::ID3_HDR_SIZE] = "ID3\3\0\0"; // no unsynch, no extended header, no experimental
+    if (m_bWriteV240) { bfr[3] = 4; }
     int nSize (0);
     for (int i = 0; i < n; ++i)
     {
@@ -825,7 +935,7 @@ void Id3V230StreamWriter::write(ostream& out, int nTotalSize /* = -1*/) const
         if (!p->discardOnChange())
         {
             out.write(p->m_szName, 4);
-            put32BitBigEndian(p->m_nMemDataSize, &bfr[0]);
+            put32BitBigEndian(m_bWriteV240 ? getUnsynchVal(p->m_nMemDataSize) : p->m_nMemDataSize, &bfr[0]);
             bfr[4] = 0; //bfr[4] = p->m_cFlag1; //ttt2 use flags if any makes sense
             bfr[5] = 0; //bfr[5] = p->m_cFlag2;
             out.write(bfr, 6);
@@ -864,7 +974,7 @@ struct SortFrm
 
 
 // returns true if all of these happen: pId3V2Stream is ID3V2.3.0, no unsynch is used, the frames are identical except for their order; padding is ignored;
-/*bool Id3V230StreamWriter::equalTo(Id3V2StreamBase* p) const
+/*bool Id3V2StreamWriter::equalTo(Id3V2StreamBase* p) const
 {
     if (0 == p)
     {
@@ -882,7 +992,7 @@ struct SortFrm
 }*/
 
 
-bool Id3V230StreamWriter::contentEqualTo(Id3V2StreamBase* p) const
+bool Id3V2StreamWriter::contentEqualTo(Id3V2StreamBase* p) const
 {
     const vector<Id3V2Frame*>& v (p->getFrames());
 
@@ -926,7 +1036,7 @@ struct KOKO
 {
     KOKO()
     {
-        Id3V230StreamWriter w;
+        Id3V2StreamWriter w;
         w.addTextFrame("TGRF", "abcd");
         QString s ("ab\xfeg");
         w.addTextFrame("TQQW", convStr(s));

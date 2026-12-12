@@ -33,13 +33,13 @@ struct Id3V240Frame : public Id3V2Frame
 
 public:
     Id3V240Frame(NoteColl& notes, std::istream& in, std::streampos pos, bool bHasUnsynch, std::streampos posNext, StringWrp* pFileName);
+    std::string formatTextForDisplay(std::string s) const;
 private:
     bool checkSize(std::istream& in, std::streampos posNext); // since broken applications may use all 8 bits for size, although only 7 should be used, this tries to figure out if the size is correct
     /*override*/ bool discardOnChange() const;
 
-    // may return multiple null characters; it's the job of getUtf8String() to deal with them;
-    // chars after the first null are considered comments (or after the second null, for TXXX), so the nulls are replaced with commas, except for those at the end of the string (which are removed) and the first null in TXXX;
-    /*override*/ std::string getUtf8StringImpl() const;
+    // Keep NUL-separated values for writing; join them only for display.
+    /*override*/ std::string getUtf8StringImpl(bool bPreserveLists) const;
     /*override*/ int getOffset() const;
 
     void load(NoteColl& notes, std::istream& in, std::streampos posNext, bool bHasUnsynch);

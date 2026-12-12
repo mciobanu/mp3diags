@@ -213,11 +213,13 @@ public:
     enum Status { EMPTY, ID3V2_VAL, NON_ID3V2_VAL, ASSIGNED };
 
     std::string getData(int nField) const { return m_vValueInfo[nField].m_strValue; }
+    std::string getDataForWriting(int nField) const { const ValueInfo& v (m_vValueInfo[nField]); return v.m_bHasRawValue ? v.m_strRawValue : v.m_strValue; }
     int getImage() const; // 0-based; -1 if there-s no image;
     double getRating() const;
     Status getStatus(int nField) const { return m_vValueInfo[nField].m_eStatus; }
 
     void setData(int nField, const std::string& s); // may throw InvalidValue
+    void setData(int nField, const std::string& s, const std::string& strRawValue);
     void setStatus(int nField, Status);
 
     std::string getData(int nField, int k) const; // returns the data corresponding to the k-th element in m_pTagWriter->m_vTagReaderInfo; returns "\n" if it doesn't have a corresponding stream (e.g. 2nd ID3V1 tag) or if the given feature is not supported (e.g. picture in ID3V1)
@@ -258,8 +260,10 @@ private:
     struct ValueInfo
     {
         std::string m_strValue;
+        std::string m_strRawValue; // v2.4 values retain NUL separators; m_strValue is for display
+        bool m_bHasRawValue;
         Status m_eStatus;
-        ValueInfo() : m_eStatus(EMPTY) {}
+        ValueInfo() : m_bHasRawValue(false), m_eStatus(EMPTY) {}
     };
 
     std::vector<ValueInfo> m_vValueInfo; // PictureIndex is stored as a string
@@ -301,9 +305,10 @@ class TagWriter : public QObject
     {
         int m_nSong, m_nField; // nField is an index in TagReader::Feature, not affected by TagReader::FEATURE_ON_POS
         std::string m_strVal;
+        std::string m_strRawVal;
         Mp3HandlerTagData::Status m_eStatus;
 
-        OrigValue(int nSong, int nField, const std::string& strVal, Mp3HandlerTagData::Status eStatus) : m_nSong(nSong), m_nField(nField), m_strVal(strVal), m_eStatus(eStatus) {}
+        OrigValue(int nSong, int nField, const std::string& strVal, const std::string& strRawVal, Mp3HandlerTagData::Status eStatus) : m_nSong(nSong), m_nField(nField), m_strVal(strVal), m_strRawVal(strRawVal), m_eStatus(eStatus) {}
         bool operator<(const OrigValue& other) const
         {
             if (m_nSong < other.m_nSong) { return true; }

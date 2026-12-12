@@ -3049,10 +3049,14 @@ vector<Transformation*> MainFormDlgImpl::getFixes(const Note* pNote, const Mp3Ha
         CB_ASSERT (vpAllTransf.end() != it); \
         s_mFixes[Notes::NOTE().getNoteId()].push_back(*it);
 
+        ADD_FIX(twoAudio, UnreadableAudioFrameRecoverer);
         ADD_FIX(twoAudio, InnerNonAudioRemover);
         ADD_FIX(twoAudio, SingleBitRepairer);
+        ADD_FIX(incompleteFrameInAudio, UnreadableAudioFrameRecoverer);
         ADD_FIX(incompleteFrameInAudio, TruncatedMpegDataStreamRemover);
         ADD_FIX(incompleteFrameInAudio, TruncatedAudioPadder);
+        ADD_FIX(audioTooShort, UnreadableAudioFrameRecoverer);
+        ADD_FIX(tooManyStreams, UnreadableAudioFrameRecoverer);
 
         //ADD_FIX(twoLame, VbrRepairer);
         //ADD_FIX(twoLame, VbrRebuilder);
@@ -3124,15 +3128,21 @@ vector<Transformation*> MainFormDlgImpl::getFixes(const Note* pNote, const Mp3Ha
 
         ADD_FIX(twoId3V1, MultipleId3StreamRemover);
 
+        ADD_FIX(brokenAtTheEnd, UnreadableAudioFrameRecoverer);
         ADD_FIX(brokenAtTheEnd, BrokenDataStreamRemover);
+        ADD_FIX(brokenInTheMiddle, UnreadableAudioFrameRecoverer);
         ADD_FIX(brokenInTheMiddle, BrokenDataStreamRemover);
 
+        ADD_FIX(truncAudioWithWholeFile, UnreadableAudioFrameRecoverer);
         ADD_FIX(truncAudioWithWholeFile, TruncatedMpegDataStreamRemover);
         ADD_FIX(truncAudioWithWholeFile, TruncatedAudioPadder);
+        ADD_FIX(truncAudio, UnreadableAudioFrameRecoverer);
         ADD_FIX(truncAudio, TruncatedMpegDataStreamRemover);
         ADD_FIX(truncAudio, TruncatedAudioPadder);
 
+        ADD_FIX(unknownAtTheEnd, UnreadableAudioFrameRecoverer);
         ADD_FIX(unknownAtTheEnd, UnknownDataStreamRemover);
+        ADD_FIX(unknownInTheMiddle, UnreadableAudioFrameRecoverer);
         ADD_FIX(unknownInTheMiddle, UnknownDataStreamRemover);
         ADD_FIX(foundNull, NullStreamRemover);
     }

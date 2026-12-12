@@ -21,6 +21,11 @@
 
 
 #include  "StructuralTransformation.h"
+#include  "MpegAudioRecovery.h"
+
+#include  <iomanip>
+#include  <locale>
+#include  <sstream>
 
 #include  "Helpers.h"
 #include  "Mp3Manip.h"
@@ -236,6 +241,442 @@ static streampos findNearMpegFrameAtRight(streampos pos, istream& in, MpegStream
 //================================================================================================================================
 //================================================================================================================================
 
+
+namespace
+{
+unsigned audioBits(const string& data, size_t byte, int bit, int count)
+{
+    unsigned result (0);
+    for (int i = 0; i < count; ++i)
+    {
+        result = (result << 1) | ((static_cast<unsigned char>(data[byte + (bit + i)/8]) >> (7 - (bit + i)%8)) & 1);
+    }
+    return result;
+}
+
+void setAudioBits(string& data, size_t bit, int count, unsigned value)
+{
+    for (int i = 0; i < count; ++i)
+    {
+        const unsigned mask (1u << (7 - (bit + i)%8));
+        char& byte (data[(bit + i)/8]);
+        byte = (static_cast<unsigned char>(byte) & ~mask) | (((value >> (count - i - 1)) & 1) ? mask : 0);
+    }
+}
+
+// Header fields which must remain constant in this CBR repair. Padding, mode
+// extension, copyright, original and emphasis need not be constant.
+bool matchesAudioGrid(const string& data, size_t pos, const MpegFrame& model, int padding)
+{
+    const unsigned char* h (reinterpret_cast<const unsigned char*>(model.getHeader()));
+    const unsigned char* p (reinterpret_cast<const unsigned char*>(data.data() + pos));
+    return p[0] == h[0] && p[1] == h[1] && (p[2] & 0xfc) == (h[2] & 0xfc)
+        && ((p[2] >> 1) & 1) == padding && (p[3] & 0xc0) == (h[3] & 0xc0);
+}
+
+bool invalidAudioHeader(const string& data, size_t pos)
+{
+    try
+    {
+        NoteColl notes (10);
+        MpegFrameBase frame (notes, static_cast<streampos>(pos), data.data() + pos);
+    }
+    catch (const MpegFrameBase::NotMpegFrame&) { return true; }
+    return false;
+}
+}
+
+/*override*/ Transformation::Result UnreadableAudioFrameRecoverer::apply(const Mp3Handler& h, const TransfConfig& cfg, const string& strOrigSrcName, string& strTempName)
+{
+    m_strLogDetails.clear();
+    const vector<DataStream*>& streams (h.getStreams());
+    const MpegFrame* model (0);
+    streamoff audioStart (-1);
+    for (size_t i = 0; i < streams.size(); ++i)
+    {
+        MpegStream* audio (dynamic_cast<MpegStream*>(streams[i]));
+        if (audio || dynamic_cast<UnknownDataStreamBase*>(streams[i]))
+        {
+            if (audioStart < 0) { audioStart = streams[i]->getPos(); }
+        }
+        if (audio) { model = &audio->getFirstFrame(); break; }
+    }
+    if (!model || model->getLayer() != MpegFrame::LAYER3 || model->getCrcUsage()) { return NOT_CHANGED; }
+
+    ifstream_utf8 in (h.getName().c_str(), ios::binary);
+    const streamoff fileSize (getSize(in));
+    CB_CHECK (in && fileSize > 0, InvalidInputFile);
+    string data(static_cast<size_t>(fileSize), '\0');
+    in.seekg(0);
+    in.read(&data[0], data.size());
+    CB_CHECK (in, InvalidInputFile);
+    size_t audioEnd (data.size());
+    if (audioEnd >= 128 && data.compare(audioEnd - 128, 3, "TAG") == 0) { audioEnd -= 128; }
+    // Keep recognized trailing tags outside the frame grid, even when they are
+    // not ID3v1. An unreadable/unknown remainder is still part of the analysis.
+    for (size_t i = streams.size(); i > 0; --i)
+    {
+        DataStream* tail (streams[i - 1]);
+        if (tail->getEnd() > static_cast<streampos>(audioEnd)) { continue; }
+        if (tail->getEnd() != static_cast<streampos>(audioEnd) || dynamic_cast<MpegStreamBase*>(tail)
+            || dynamic_cast<UnknownDataStreamBase*>(tail) || dynamic_cast<NullDataStream*>(tail)
+            || dynamic_cast<UnreadableDataStream*>(tail)) { break; }
+        audioEnd = static_cast<streamoff>(tail->getPos());
+    }
+
+    // DataBack substitutes exactly 512 bytes: a 32-byte message followed by
+    // 480 bytes of EE. Require the complete pattern before declaring data lost.
+    vector<unsigned char> erased(data.size(), 0);
+    for (size_t pos = audioStart; (pos = data.find("***DataBack Read Error ", pos)) != string::npos; ++pos)
+    {
+        if (pos + 512 > audioEnd || data[pos + 31] != '\0') { continue; }
+        bool valid (true), digit (false);
+        for (size_t j = pos + 22; j < pos + 31; ++j)
+        {
+            if (data[j] >= '0' && data[j] <= '9') { digit = true; }
+            else if (data[j] != ' ') { valid = false; }
+        }
+        for (size_t j = pos + 32; j < pos + 512; ++j)
+        {
+            if (static_cast<unsigned char>(data[j]) != 0xee) { valid = false; break; }
+        }
+        if (!valid || !digit) { continue; }
+        fill(erased.begin() + pos, erased.begin() + pos + 512, 1);
+    }
+
+    // Recover the CBR padding phase using *all* surviving headers, including
+    // isolated frames that the stream parser cannot classify as MPEG streams.
+    const bool mpeg1 (model->getVersion() == MpegFrame::MPEG1);
+    const int backBits (mpeg1 ? 9 : 8);
+    const int descriptorSize (mpeg1 ? 59 : 63);
+    const int granules (mpeg1 ? 2 : 1);
+    const int numerator ((mpeg1 ? 144 : 72) * model->getBitrate());
+    const int frequency (model->getFrequency());
+    const int base (numerator / frequency);
+    int a (numerator % frequency), b (frequency);
+    while (a) { const int r (b % a); b = a; a = r; }
+    const int period (frequency / b), step ((numerator % frequency) / b);
+    vector<size_t> positions;
+    vector<int> lengths;
+    int matches (0);
+    for (int phase = 0; phase < period; ++phase)
+    {
+        vector<size_t> trialPositions;
+        vector<int> trialLengths;
+        vector<size_t> invalidHeaders;
+        size_t pos (audioStart);
+        int accumulator (phase), confirmed (0);
+        bool valid (true);
+        while (pos < audioEnd)
+        {
+            accumulator += step;
+            const int padding (accumulator / period);
+            accumulator %= period;
+            const int length (base + padding);
+            if (audioEnd - pos < 4) { valid = false; break; }
+            bool lostHeader (false);
+            for (int j = 0; j < 4; ++j) { lostHeader |= erased[pos + j] != 0; }
+            if (!lostHeader)
+            {
+                if (!matchesAudioGrid(data, pos, *model, padding))
+                {
+                    // A different VALID header can indicate VBR or a splice.
+                    // Only syntactically invalid headers can be inferred here.
+                    if (!invalidAudioHeader(data, pos)
+                        || (data[pos + 3] & 0xc0) != (model->getHeader()[3] & 0xc0)) { valid = false; break; }
+                    invalidHeaders.push_back(trialPositions.size());
+                }
+                else if (audioEnd - pos >= static_cast<size_t>(length)) { ++confirmed; }
+            }
+            trialPositions.push_back(pos);
+            trialLengths.push_back(length);
+            // A final incomplete frame can be replaced, but cannot establish a grid.
+            if (audioEnd - pos < static_cast<size_t>(length)) { break; }
+            pos += length;
+        }
+        if (!valid || confirmed < 10) { continue; }
+        for (size_t j = 0; j < invalidHeaders.size(); ++j)
+        {
+            const size_t index (invalidHeaders[j]);
+            // An unmarked invalid header needs intact neighboring anchors.
+            // This also prevents wrong padding phases from passing by treating
+            // long stretches of ordinary payload as damaged headers.
+            if (index + 1 >= trialPositions.size()) { valid = false; break; }
+            const size_t right (trialPositions[index + 1]);
+            if (!matchesAudioGrid(data, right, *model, trialLengths[index + 1] - base)) { valid = false; break; }
+            if (index > 0)
+            {
+                const size_t left (trialPositions[index - 1]);
+                if (!matchesAudioGrid(data, left, *model, trialLengths[index - 1] - base)) { valid = false; break; }
+            }
+        }
+        if (!valid) { continue; }
+        ++matches;
+        positions.swap(trialPositions);
+        lengths.swap(trialLengths);
+    }
+    // Ambiguous or non-CBR boundaries must not be guessed.
+    if (matches != 1) { return NOT_CHANGED; }
+
+    const int channels (model->getChannelMode() == MpegFrame::SINGLE_CHANNEL ? 1 : 2);
+    const int sideSize (model->getSideInfoSize());
+    const int overhead (4 + sideSize);
+    // Keep an immutable copy of the logical Layer III reservoir. A frame's
+    // compressed audio can live in earlier frames' main-data slots.
+    string payload;
+    vector<size_t> payloadOffsets;
+    vector<size_t> lostPayload(1, 0);
+    string result (data);
+    for (size_t i = 0; i < positions.size(); ++i)
+    {
+        const size_t pos (positions[i]);
+        const size_t available (min(static_cast<size_t>(lengths[i]), audioEnd - pos));
+        payloadOffsets.push_back(payload.size());
+        for (int j = overhead; j < lengths[i]; ++j)
+        {
+            const bool lost (static_cast<size_t>(j) >= available || erased[pos + j]);
+            payload += static_cast<size_t>(j) < available ? data[pos + j] : '\0';
+            lostPayload.push_back(lostPayload.back() + (lost ? 1 : 0));
+        }
+        if (available < static_cast<size_t>(lengths[i])) { result.insert(audioEnd, lengths[i] - available, '\0'); }
+    }
+    string recoveredPayload (payload);
+    for (size_t j = 0; j < payload.size(); ++j)
+    {
+        if (lostPayload[j + 1] != lostPayload[j]) { recoveredPayload[j] = '\0'; }
+    }
+
+    size_t recoveredFrames (0), partlyRecoveredFrames (0), silencedFrames (0);
+    for (size_t i = 0; i < positions.size(); ++i)
+    {
+        const size_t pos (positions[i]);
+        const int length (lengths[i]);
+        const size_t available (min(static_cast<size_t>(length), audioEnd - pos));
+        bool affected (available < static_cast<size_t>(length));
+        for (size_t j = pos; j < pos + available; ++j) { affected |= erased[j] != 0; }
+        const bool inferredHeader (!matchesAudioGrid(data, pos, *model, length - base));
+        affected |= inferredHeader;
+        const auto knownSideBits = [&](int bit, int count) {
+            const size_t first (pos + 4 + bit/8), end (pos + 4 + (bit + count + 7)/8);
+            if (end > pos + available) { return false; }
+            for (size_t byte = first; byte < end; ++byte) { if (erased[byte]) { return false; } }
+            return true;
+        };
+        const int firstGranule (mpeg1 ? 9 + (channels == 1 ? 5 : 3) + 4 * channels : 8 + channels);
+        const auto restoreSilentWindow = [&](int unit) {
+            const int switchBit (mpeg1 ? 33 : 38);
+            int profile (firstGranule + descriptorSize*unit + switchBit);
+            const auto validProfile = [&](int bit) {
+                return knownSideBits(bit, 4) && (!audioBits(data, pos + 4, bit, 1)
+                    || audioBits(data, pos + 4, bit + 1, 2) != 0);
+            };
+            if (!validProfile(profile) && channels == 2 && model->getChannelMode() == MpegFrame::JOINT_STEREO)
+            {
+                profile = firstGranule + descriptorSize*(unit ^ 1) + switchBit;
+            }
+            if (validProfile(profile) && audioBits(data, pos + 4, profile, 1))
+            {
+                // Zero spectral data still needs the original window shape.
+                // In particular, libmad rejects mismatched joint-stereo block
+                // types when only one channel was made silent.
+                setAudioBits(result, (pos + 4)*8 + firstGranule + descriptorSize*unit + switchBit,
+                    4, audioBits(data, pos + 4, profile, 4));
+            }
+        };
+        bool lostHeader (false);
+        for (int j = 0; j < 4; ++j) { lostHeader |= erased[pos + j] != 0; }
+        if (lostHeader || inferredHeader)
+        {
+            result.replace(pos, 3, model->getHeader(), 3);
+            result[pos + 2] = (result[pos + 2] & ~3) | ((length - base) << 1)
+                | (erased[pos + 2] ? model->getHeader()[2] & 1 : data[pos + 2] & 1);
+            // Mode extension selects MS/intensity coding and may vary per
+            // frame. Preserve it whenever its byte survived.
+            if (erased[pos + 3]) { result[pos + 3] = model->getHeader()[3]; }
+        }
+        if (!knownSideBits(0, backBits))
+        {
+            // Without the back-pointer there is no proven main-data boundary.
+            fill(result.begin() + pos + 4, result.begin() + pos + overhead, '\0');
+            for (int unit = 0; unit < granules*channels; ++unit) { restoreSilentWindow(unit); }
+            ++silencedFrames;
+            continue;
+        }
+        for (int bit = backBits; bit < sideSize*8; ++bit)
+        {
+            if (!knownSideBits(bit, 1)) { setAudioBits(result, (pos + 4)*8 + bit, 1, 0); }
+        }
+
+        const size_t payloadStart (payloadOffsets[i]);
+        const size_t payloadEnd (payloadStart + length - overhead);
+        const unsigned back (audioBits(data, pos + 4, 0, backBits));
+        const long long begin ((static_cast<long long>(payloadStart) - back)*8);
+        size_t dataLimit (payloadEnd);
+        if (i + 1 < positions.size())
+        {
+            const size_t nextSide (positions[i + 1] + 4);
+            const size_t backBytes ((backBits + 7)/8);
+            bool nextKnown (nextSide + backBytes <= audioEnd);
+            for (size_t byte = nextSide; nextKnown && byte < nextSide + backBytes; ++byte) { nextKnown &= erased[byte] == 0; }
+            if (nextKnown)
+            {
+                const unsigned nextBack (audioBits(data, nextSide, 0, backBits));
+                if (nextBack <= payloadOffsets[i + 1])
+                {
+                    const size_t nextStart (payloadOffsets[i + 1] - nextBack);
+                    // A corrupt data length must not consume or overwrite
+                    // reservoir bytes claimed by the following frame.
+                    if (static_cast<long long>(nextStart)*8 >= max(0LL, begin)) { dataLimit = min(dataLimit, nextStart); }
+                }
+            }
+        }
+        long long cursor (begin);
+        bool cursorKnown (true);
+        const int unitCount (granules * channels);
+        long long starts[4];
+        unsigned sizes[4], keptSizes[4], keptPairs[4];
+        bool readable[4], reduced[4];
+        bool allReadable (true);
+        for (int j = 0; j < unitCount; ++j)
+        {
+            starts[j] = cursor;
+            const int descriptor (firstGranule + descriptorSize*j);
+            const bool knownLength (knownSideBits(descriptor, 12));
+            sizes[j] = knownLength ? audioBits(data, pos + 4, descriptor, 12) : 0;
+            keptSizes[j] = sizes[j];
+            keptPairs[j] = 0;
+            reduced[j] = false;
+            const int scfsiBit (9 + (channels == 1 ? 5 : 3) + (j%channels)*4);
+            const bool shortBlock (mpeg1 && knownSideBits(descriptor, descriptorSize) && audioBits(data, pos + 4, descriptor + 33, 1)
+                && audioBits(data, pos + 4, descriptor + 34, 2) == 2);
+            const bool knownScfsi (!mpeg1 || j < channels || shortBlock || knownSideBits(scfsiBit, 4));
+            string descriptorBits;
+            if (knownSideBits(descriptor, descriptorSize))
+            {
+                for (int bit = 0; bit < descriptorSize; ++bit) { descriptorBits += audioBits(data, pos + 4, descriptor + bit, 1) ? '1' : '0'; }
+            }
+            const bool intensityRight (!mpeg1 && channels == 2 && j == 1
+                && model->getChannelMode() == MpegFrame::JOINT_STEREO && (result[pos + 3] & 0x10));
+            const unsigned scfsi (mpeg1 && knownSideBits(scfsiBit, 4) ? audioBits(data, pos + 4, scfsiBit, 4) : 0);
+            const bool knownDescriptor (cursorKnown && knownScfsi && !descriptorBits.empty()
+                && MpegAudioRecovery::validCodingParameters(descriptorBits, frequency, j/channels, scfsi, intensityRight));
+            const long long end (cursor + sizes[j]);
+            readable[j] = knownDescriptor && (sizes[j] == 0 || (cursor >= 0 && end <= static_cast<long long>(dataLimit)*8
+                && lostPayload[(end + 7)/8] == lostPayload[cursor/8]));
+            if (knownDescriptor && !readable[j] && cursor >= 0 && cursor < static_cast<long long>(dataLimit)*8)
+            {
+                // A Huffman stream can be safely shortened only at a complete
+                // codeword (including its linbits and signs), after scalefactors.
+                unsigned prefix (0);
+                const unsigned limit (min(static_cast<unsigned long long>(sizes[j]), static_cast<unsigned long long>(dataLimit)*8 - cursor));
+                while (prefix < limit)
+                {
+                    const size_t byte ((cursor + prefix)/8);
+                    if (lostPayload[byte + 1] != lostPayload[byte]) { break; }
+                    ++prefix;
+                }
+                const MpegAudioRecovery::PrefixResult recovered (MpegAudioRecovery::recoverPrefix(payload, cursor, descriptorBits,
+                    prefix, model->getFrequency(), j/channels, scfsi, intensityRight));
+                if (recovered.possible)
+                {
+                    readable[j] = true;
+                    reduced[j] = true;
+                    keptSizes[j] = recovered.usedBits;
+                    keptPairs[j] = recovered.bigValues;
+                }
+            }
+            if (knownLength && cursorKnown) { cursor = end; }
+            else { cursorKnown = false; }
+        }
+        // Propagate dependencies twice: dropping an intensity-stereo component
+        // can also invalidate scalefactor reuse in the second granule.
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            for (int ch = 0; mpeg1 && ch < channels; ++ch)
+            {
+                const int scfsi (9 + (channels == 1 ? 5 : 3) + ch*4);
+                if (!readable[ch] && knownSideBits(scfsi, 4) && audioBits(data, pos + 4, scfsi, 4)) { readable[ch + channels] = false; }
+            }
+            if (channels == 2 && model->getChannelMode() == MpegFrame::JOINT_STEREO && (result[pos + 3] & 0x10))
+            {
+                for (int gr = 0; gr < granules; ++gr)
+                {
+                    // The unchanged right spectrum fixes the original intensity
+                    // band boundary. A reduced right spectrum cannot prove it.
+                    if (!readable[gr*2] || !readable[gr*2 + 1] || reduced[gr*2 + 1])
+                    { readable[gr*2] = readable[gr*2 + 1] = false; }
+                }
+            }
+        }
+        for (int j = 0; j < unitCount; ++j) { allReadable &= readable[j] && !reduced[j]; }
+        if (allReadable)
+        {
+            if (affected) { ++recoveredFrames; }
+            if (back > payloadStart) { setAudioBits(result, (pos + 4)*8, backBits, 0); }
+            continue;
+        }
+
+        bool retainedAudio (false);
+        for (int j = 0; j < unitCount; ++j) { retainedAudio |= readable[j] && keptSizes[j] > 0; }
+        if (retainedAudio) { ++partlyRecoveredFrames; }
+        else { ++silencedFrames; }
+
+        // Repack only inside the original known data interval. This keeps the
+        // positions of audio owned by every following frame unchanged.
+        const size_t destBegin (static_cast<size_t>(max(0LL, begin)));
+        const size_t destEnd (static_cast<size_t>(max(0LL, min(cursor, static_cast<long long>(dataLimit)*8))));
+        size_t dest (destBegin);
+        for (size_t bit = destBegin; bit < destEnd; ++bit) { setAudioBits(recoveredPayload, bit, 1, 0); }
+        for (int j = 0; j < unitCount; ++j)
+        {
+            if (readable[j])
+            {
+                CB_CHECK (dest + keptSizes[j] <= destEnd, InvalidInputFile);
+                for (unsigned bit = 0; bit < keptSizes[j]; ++bit)
+                {
+                    const size_t src (static_cast<size_t>(starts[j] + bit));
+                    setAudioBits(recoveredPayload, dest++, 1, audioBits(payload, src/8, src%8, 1));
+                }
+                if (reduced[j])
+                {
+                    setAudioBits(result, (pos + 4)*8 + firstGranule + descriptorSize*j, 12, keptSizes[j]);
+                    setAudioBits(result, (pos + 4)*8 + firstGranule + descriptorSize*j + 12, 9, keptPairs[j]);
+                }
+            }
+            else
+            {
+                for (int bit = 0; bit < descriptorSize; ++bit) { setAudioBits(result, (pos + 4)*8 + firstGranule + descriptorSize*j + bit, 1, 0); }
+                restoreSilentWindow(j);
+            }
+        }
+        for (int ch = 0; mpeg1 && ch < channels; ++ch)
+        {
+            if (!readable[ch]) { setAudioBits(result, (pos + 4)*8 + 9 + (channels == 1 ? 5 : 3) + ch*4, 4, 0); }
+        }
+        const size_t newBack (dest == destBegin ? 0 : payloadStart - destBegin/8);
+        CB_CHECK (newBack < (1u << backBits), InvalidInputFile);
+        setAudioBits(result, (pos + 4)*8, backBits, newBack);
+    }
+    for (size_t i = 0; i < positions.size(); ++i)
+    {
+        result.replace(positions[i] + overhead, lengths[i] - overhead, recoveredPayload, payloadOffsets[i], lengths[i] - overhead);
+    }
+
+    if (result == data) { return NOT_CHANGED; }
+    cfg.getTempName(strOrigSrcName, getActionName(), strTempName);
+    ofstream_utf8 out (strTempName.c_str(), ios::binary);
+    out.write(result.data(), result.size());
+    CB_CHECK (out, WriteError);
+    const double frameSeconds ((mpeg1 ? 1152.0 : 576.0) / frequency);
+    ostringstream details;
+    details.imbue(locale::classic());
+    details << fixed << setprecision(3)
+        << "recovered: " << recoveredFrames << " frames (" << recoveredFrames*frameSeconds << " s); "
+        << "partly recovered: " << partlyRecoveredFrames << " frames (" << partlyRecoveredFrames*frameSeconds << " s); "
+        << "silenced: " << silencedFrames << " frames (" << silencedFrames*frameSeconds << " s)";
+    m_strLogDetails = details.str();
+    return CHANGED_NO_RECALL;
+}
 
 /*override*/ Transformation::Result InnerNonAudioRemover::apply(const Mp3Handler& h, const TransfConfig& cfg, const std::string& strOrigSrcName, std::string& strTempName)
 {
